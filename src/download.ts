@@ -36,7 +36,9 @@ let platform: string = "";
 let systemLocale: string | undefined = undefined;
 let preferences: Preferences | null = null;
 
-let address: string = IS_LITE ? window.location.hostname : "";
+let address: string = IS_LITE
+  ? localStorage.getItem("AdvantageScopeLite/androidRobotAddress")?.trim() || window.location.hostname
+  : "";
 let loading = true;
 let startTime: number | null = null;
 let alertIsError = false;

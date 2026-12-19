@@ -460,7 +460,8 @@ function startLive(sourceType: "robot" | "sim" | "ds") {
 
   let address = "";
   if (IS_LITE) {
-    address = window.location.hostname;
+    address =
+      localStorage.getItem("AdvantageScopeLite/androidRobotAddress")?.trim() || window.location.hostname;
   } else if (sourceType === "sim" || sourceType === "ds") {
     address = "127.0.0.1";
   } else {
@@ -522,7 +523,7 @@ document.addEventListener("drop", (event) => {
       if (files.length > 0) {
         window.sendMainMessage("open-files-request", { files: files });
       }
-    } else if (DISTRIBUTION === Distribution.LiteDS) {
+    } else if (IS_LITE) {
       let files: File[] = Array.from(event.dataTransfer.files);
       if (files.length > 0) {
         window.sendMainMessage("open-files-request", { files: files });

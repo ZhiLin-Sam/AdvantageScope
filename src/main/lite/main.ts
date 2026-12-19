@@ -96,6 +96,8 @@ let popupRequiresForceClose = false;
 let popupResizeObserver: ResizeObserver | null = null;
 let isReloading = false;
 let localFiles: Map<string, File> = new Map();
+const ANDROID_ROBOT_ADDRESS_KEY = "AdvantageScopeLite/androidRobotAddress";
+const IS_ANDROID_APP = navigator.userAgent.includes("AdvantageScopeAndroid");
 
 // Set up locale
 function getLocale(prefs: Preferences | null = null): string {
@@ -545,6 +547,59 @@ async function initHub() {
   });
 }
 
+/** Opens local logs selected by the user (used by the Android app). */
+async function openLocalFiles(files: File[]) {
+  if (files.length === 0) return;
+
+  if (DISTRIBUTION === Distribution.LiteDS) {
+    let allDsLogs = true;
+    for (const file of files) {
+      if (!file.name.endsWith(".wpilog")) {
+        allDsLogs = false;
+        break;
+      }
+      try {
+        const header = new Uint8Array(await file.slice(0, DS_LOG_HEADER_LENGTH).arrayBuffer());
+        if (!isDsLogHeader(header)) {
+          allDsLogs = false;
+          break;
+        }
+      } catch {
+        allDsLogs = false;
+        break;
+      }
+    }
+    if (!allDsLogs) {
+      window.alert(t("main.logs.nonDsLogLiteDs"));
+      return;
+    }
+  }
+
+  const virtualPaths = files.map((file) => {
+    const virtualPath = `local/${createUUID()}/${file.name}`;
+    localFiles.set(virtualPath, file);
+    return virtualPath;
+  });
+  clearLogUrlParams();
+  sendMessage(hubPort, "open-files", { files: virtualPaths, merge: false });
+}
+
+/** Opens a native file picker for local logs. */
+function openLocalLog() {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.multiple = true;
+  input.accept = ".wpilog,.wpilogxz,.rlog,.log,.csv,.dslog,.dsevents";
+  input.style.display = "none";
+  input.addEventListener("change", () => {
+    const files = Array.from(input.files ?? []);
+    input.remove();
+    void openLocalFiles(files);
+  });
+  document.body.appendChild(input);
+  input.click();
+}
+
 async function handleHubMessage(message: NamedMessage) {
   switch (message.name) {
     case "show":
@@ -552,41 +607,7 @@ async function handleHubMessage(message: NamedMessage) {
       break;
 
     case "open-files-request":
-      if (DISTRIBUTION === Distribution.LiteDS) {
-        const files: File[] = message.data.files;
-        if (files.length === 0) break;
-
-        let allDsLogs = true;
-        for (const file of files) {
-          if (!file.name.endsWith(".wpilog")) {
-            allDsLogs = false;
-            break;
-          }
-          try {
-            const header = new Uint8Array(await file.slice(0, DS_LOG_HEADER_LENGTH).arrayBuffer());
-            if (!isDsLogHeader(header)) {
-              allDsLogs = false;
-              break;
-            }
-          } catch {
-            allDsLogs = false;
-            break;
-          }
-        }
-
-        if (!allDsLogs) {
-          window.alert(t("main.logs.nonDsLogLiteDs"));
-          break;
-        }
-
-        const virtualPaths = files.map((file) => {
-          const virtualPath = `local/${createUUID()}/${file.name}`;
-          localFiles.set(virtualPath, file);
-          return virtualPath;
-        });
-        clearLogUrlParams();
-        sendMessage(hubPort, "open-files", { files: virtualPaths, merge: false });
-      }
+      await openLocalFiles(message.data.files as File[]);
       break;
 
     case "alert":
@@ -980,7 +1001,8 @@ async function handleHubMessage(message: NamedMessage) {
                 {
                   content: t("menu.file.openLog", { shortcut: `\u21e7 ${modifier} O` }),
                   callback() {
-                    openDownload();
+                    if (IS_ANDROID_APP) openLocalLog();
+                    else openDownload();
                   }
                 },
                 {
@@ -990,6 +1012,31 @@ async function handleHubMessage(message: NamedMessage) {
                     sendMessage(hubPort, "start-live", DISTRIBUTION === Distribution.LiteDS ? "ds" : "robot");
                   }
                 },
+                ...(IS_ANDROID_APP
+                  ? [
+                      {
+                        content: lang.startsWith("zh") ? "设置机器人地址…" : "Set Robot Address...",
+                        callback() {
+                          const current = localStorage.getItem(ANDROID_ROBOT_ADDRESS_KEY) ?? "";
+                          const next = window.prompt(
+                            lang.startsWith("zh")
+                              ? "机器人 IP / 主机名（留空则使用当前页面主机）"
+                              : "Robot IP / hostname (empty = page host)",
+                            current
+                          );
+                          if (next === null) return;
+                          const trimmed = next.trim();
+                          if (trimmed.length > 0) localStorage.setItem(ANDROID_ROBOT_ADDRESS_KEY, trimmed);
+                          else localStorage.removeItem(ANDROID_ROBOT_ADDRESS_KEY);
+                          window.alert(
+                            lang.startsWith("zh")
+                              ? "已保存，重新连接机器人后生效。"
+                              : "Saved. Reconnect to the robot to apply."
+                          );
+                        }
+                      }
+                    ]
+                  : []),
                 ...(DISTRIBUTION === Distribution.LiteDS
                   ? []
                   : [
@@ -1903,7 +1950,10 @@ function processKeydown(event: KeyboardEvent): boolean {
   let triggered = true;
   let modifier = KeyboardUtil.isPrimaryModifier(event);
   if (event.shiftKey && modifier && KeyboardUtil.matchesKey(event, "o")) {
-    if (!event.repeat) openDownload();
+    if (!event.repeat) {
+      if (IS_ANDROID_APP) openLocalLog();
+      else openDownload();
+    }
   } else if (!event.shiftKey && modifier && KeyboardUtil.matchesKey(event, "k")) {
     if (!event.repeat) {
       clearLogUrlParams();
@@ -1999,6 +2049,10 @@ window.addEventListener("load", async () => {
 
   // Set up too small warning
   let updateTooSmallWarning = () => {
+    if (IS_ANDROID_APP) {
+      TOO_SMALL_WARNING.hidden = true;
+      return;
+    }
     TOO_SMALL_WARNING.hidden = window.innerWidth >= 800 && window.innerHeight >= 400;
     let userAgent = navigator.userAgent.toLowerCase();
     MOBILE_WARNING.hidden =

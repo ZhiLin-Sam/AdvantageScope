@@ -15,6 +15,7 @@ import {
   scaleValue
 } from "../shared/util";
 import ScrollSensor from "./ScrollSensor";
+import TouchGestures from "./TouchGestures";
 
 export default class Timeline {
   private STEP_TARGET_PX = 125;
@@ -31,6 +32,8 @@ export default class Timeline {
   private lastCursorInRect = false;
   private scrollTime: number | null = null;
   private zoomInAccumulator = 0;
+  private touchScrollReported = false;
+  private lastPointerType = "";
 
   constructor(container: HTMLElement) {
     this.CONTAINER = container;
@@ -43,8 +46,28 @@ export default class Timeline {
       this.lastCursorX = event.clientX - this.SCROLL_OVERLAY.getBoundingClientRect().x;
     });
     this.SCROLL_OVERLAY.addEventListener("mousemove", (event) => {
+      if (this.lastPointerType === "pen" && window.preferences?.androidStylusHover === false) return;
       this.lastCursorX = event.clientX - this.SCROLL_OVERLAY.getBoundingClientRect().x;
       this.lastCursorInRect = true;
+    });
+    this.SCROLL_OVERLAY.addEventListener("pointermove", (event) => {
+      this.lastPointerType = event.pointerType;
+      if (event.pointerType !== "pen") return;
+      if (window.preferences?.androidStylusHover === false) {
+        this.lastCursorX = null;
+        this.lastCursorInRect = false;
+        window.selection.setHoveredTime(null);
+        return;
+      }
+      this.lastCursorX = event.clientX - this.SCROLL_OVERLAY.getBoundingClientRect().x;
+      this.lastCursorInRect = true;
+    });
+    this.SCROLL_OVERLAY.addEventListener("pointerleave", (event) => {
+      this.lastPointerType = "";
+      if (event.pointerType !== "pen") return;
+      this.lastCursorX = null;
+      this.lastCursorInRect = false;
+      window.selection.setHoveredTime(null);
     });
     this.SCROLL_OVERLAY.addEventListener("mouseleave", () => {
       this.lastCursorX = null;
@@ -93,22 +116,74 @@ export default class Timeline {
 
     // Scroll handling
     this.scrollSensor = new ScrollSensor(this.SCROLL_OVERLAY, (dx: number, dy: number) => {
-      if (this.isHidden()) return;
-      window.selection.applyTimelineScroll(dx, dy, this.SCROLL_OVERLAY.clientWidth);
+      this.applyInputScroll(dx, dy);
+    });
 
-      // Handle help overlay scrolling
-      if (window.preferences && !window.preferences.hasScrolledTimeline && this.scrollTime === null) {
-        if (dy < 0) {
-          this.zoomInAccumulator += dy;
-          if (this.zoomInAccumulator <= -200) {
-            this.scrollTime = Date.now();
-            setTimeout(() => {
-              window.sendMainMessage("update-preferences", { hasScrolledTimeline: true });
-            }, 1000);
-          }
-        }
+    // Direct touch gestures on the timeline: drag to pan, pinch to zoom, tap to select.
+    new TouchGestures(this.SCROLL_OVERLAY, {
+      isPinchEnabled: () => window.preferences?.androidPinchZoom !== false,
+      onPan: (dx, dy, x, y) => {
+        this.updateLastCursor(x, y);
+        this.reportTouchScroll();
+        this.applyInputScroll(-dx, -dy);
+      },
+      onPinch: (scale, centerX, centerY) => {
+        if (window.preferences?.androidPinchZoom === false) return;
+        this.reportTouchScroll();
+        this.updateLastCursor(centerX, centerY);
+        let width = this.SCROLL_OVERLAY.clientWidth;
+        if (width <= 0) return;
+        let range = window.selection.getTimelineRange();
+        let x = Math.max(0, Math.min(width, this.lastCursorX ?? 0));
+        window.selection.setHoveredTime(range[0] + (x / width) * (range[1] - range[0]));
+        window.selection.applyTimelineScroll(0, -Math.log(scale) / Math.log(1.001), width);
+      },
+      onTap: (x, y) => {
+        this.updateLastCursor(x, y);
+        let width = this.SCROLL_OVERLAY.clientWidth;
+        if (width <= 0) return;
+        let range = window.selection.getTimelineRange();
+        let pointerX = Math.max(0, Math.min(width, this.lastCursorX ?? 0));
+        let time = range[0] + (pointerX / width) * (range[1] - range[0]);
+        window.selection.setHoveredTime(time);
+        window.selection.setSelectedTime(time);
       }
     });
+  }
+
+  /** Records the cursor position relative to the timeline overlay. */
+  private updateLastCursor(clientX: number, clientY: number) {
+    let rect = this.SCROLL_OVERLAY.getBoundingClientRect();
+    this.lastCursorX = clientX - rect.left;
+    this.lastCursorInRect =
+      clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+  }
+
+  /** Applies a scroll or touch pan/zoom delta to the timeline. */
+  private applyInputScroll(dx: number, dy: number) {
+    if (this.isHidden()) return;
+    window.selection.applyTimelineScroll(dx, dy, this.SCROLL_OVERLAY.clientWidth);
+
+    // Handle help overlay scrolling
+    if (window.preferences && !window.preferences.hasScrolledTimeline && this.scrollTime === null) {
+      if (dy < 0) {
+        this.zoomInAccumulator += dy;
+        if (this.zoomInAccumulator <= -200) {
+          this.scrollTime = Date.now();
+          setTimeout(() => {
+            window.sendMainMessage("update-preferences", { hasScrolledTimeline: true });
+          }, 1000);
+        }
+      }
+    }
+  }
+
+  /** Hides the timeline scroll hint after the first touch gesture. */
+  private reportTouchScroll() {
+    if (this.touchScrollReported) return;
+    this.touchScrollReported = true;
+    if (window.preferences) window.preferences.hasScrolledTimeline = true;
+    window.sendMainMessage("update-preferences", { hasScrolledTimeline: true });
   }
 
   private isHidden() {
@@ -241,7 +316,9 @@ export default class Timeline {
     if (selectedTime !== null) markTime(selectedTime, 1);
 
     // Draw tick marks
-    let helpText = t("hub.timelineScrollToZoom");
+    let helpText = document.documentElement.classList.contains("android-app")
+      ? t("hub.timelinePinchToZoom")
+      : t("hub.timelineScrollToZoom");
     context.font = helpFont;
     let helpTextWidth = context.measureText(helpText).width;
 

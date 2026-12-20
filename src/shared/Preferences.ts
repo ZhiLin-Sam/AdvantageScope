@@ -7,6 +7,9 @@
 
 import { CoordinateSystem } from "./AdvantageScopeAssets";
 
+export type AndroidNavigation = "auto" | "drawer" | "docked";
+export type AndroidUiScale = "auto" | "90" | "100" | "110" | "120";
+
 /** A set of application preferences. */
 export default interface Preferences {
   language: string;
@@ -35,6 +38,11 @@ export default interface Preferences {
   hasScrolledTimeline: boolean;
   prefersFTC: boolean;
   timestamps: "start-zero" | "original";
+  androidNavigation: AndroidNavigation;
+  androidUiScale: AndroidUiScale;
+  androidCompactLandscape: boolean;
+  androidPinchZoom: boolean;
+  androidStylusHover: boolean;
 }
 
 export const SUPPORTED_LANGS = [
@@ -80,7 +88,12 @@ export const DEFAULT_PREFS: Preferences = {
   hasScrolledLineGraph: false,
   hasScrolledTimeline: false,
   prefersFTC: false,
-  timestamps: "start-zero"
+  timestamps: "start-zero",
+  androidNavigation: "auto",
+  androidUiScale: "auto",
+  androidCompactLandscape: true,
+  androidPinchZoom: true,
+  androidStylusHover: true
 };
 
 export const DEFAULT_PREFS_LITEDS: Preferences = Object.assign({}, DEFAULT_PREFS, {
@@ -254,6 +267,33 @@ export function mergePreferences(basePrefs: Preferences, newPrefs: object) {
   }
   if ("timestamps" in newPrefs && (newPrefs.timestamps === "start-zero" || newPrefs.timestamps === "original")) {
     basePrefs.timestamps = newPrefs.timestamps;
+  }
+  if (
+    "androidNavigation" in newPrefs &&
+    (newPrefs.androidNavigation === "auto" ||
+      newPrefs.androidNavigation === "drawer" ||
+      newPrefs.androidNavigation === "docked")
+  ) {
+    basePrefs.androidNavigation = newPrefs.androidNavigation;
+  }
+  if (
+    "androidUiScale" in newPrefs &&
+    (newPrefs.androidUiScale === "auto" ||
+      newPrefs.androidUiScale === "90" ||
+      newPrefs.androidUiScale === "100" ||
+      newPrefs.androidUiScale === "110" ||
+      newPrefs.androidUiScale === "120")
+  ) {
+    basePrefs.androidUiScale = newPrefs.androidUiScale;
+  }
+  if ("androidCompactLandscape" in newPrefs && typeof newPrefs.androidCompactLandscape === "boolean") {
+    basePrefs.androidCompactLandscape = newPrefs.androidCompactLandscape;
+  }
+  if ("androidPinchZoom" in newPrefs && typeof newPrefs.androidPinchZoom === "boolean") {
+    basePrefs.androidPinchZoom = newPrefs.androidPinchZoom;
+  }
+  if ("androidStylusHover" in newPrefs && typeof newPrefs.androidStylusHover === "boolean") {
+    basePrefs.androidStylusHover = newPrefs.androidStylusHover;
   }
 }
 

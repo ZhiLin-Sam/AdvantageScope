@@ -6,6 +6,7 @@
 // at the root directory of this project.
 
 import ScrollSensor from "../../hub/ScrollSensor";
+import TouchGestures from "../../hub/TouchGestures";
 import { isolateValue } from "../bidi";
 import { ensureThemeContrast, PastelColors, PastelColors_Dark } from "../Colors";
 import LineGraphFilter from "../LineGraphFilter";
@@ -46,6 +47,8 @@ export default class LineGraphRenderer implements TabRenderer {
   private lastHoveredTime: number | null = null;
   private lastCursorInRect = false;
   private didClearHoveredTime = false;
+  private touchScrollReported = false;
+  private lastPointerType = "";
 
   constructor(root: HTMLElement, hasController: boolean) {
     this.hasController = hasController;
@@ -59,10 +62,30 @@ export default class LineGraphRenderer implements TabRenderer {
       this.lastCursorX = event.clientX - this.ROOT.getBoundingClientRect().x;
     });
     this.SCROLL_OVERLAY.addEventListener("mousemove", (event) => {
+      if (this.lastPointerType === "pen" && window.preferences?.androidStylusHover === false) return;
       this.lastCursorX = event.clientX - this.ROOT.getBoundingClientRect().x;
       this.lastCursorInRect = true;
     });
     this.SCROLL_OVERLAY.addEventListener("mouseleave", () => {
+      this.lastCursorX = null;
+      this.lastCursorInRect = false;
+      window.selection.setHoveredTime(null);
+    });
+    this.SCROLL_OVERLAY.addEventListener("pointermove", (event) => {
+      this.lastPointerType = event.pointerType;
+      if (event.pointerType !== "pen") return;
+      if (window.preferences?.androidStylusHover === false) {
+        this.lastCursorX = null;
+        this.lastCursorInRect = false;
+        window.selection.setHoveredTime(null);
+        return;
+      }
+      this.lastCursorX = event.clientX - this.ROOT.getBoundingClientRect().x;
+      this.lastCursorInRect = true;
+    });
+    this.SCROLL_OVERLAY.addEventListener("pointerleave", (event) => {
+      this.lastPointerType = "";
+      if (event.pointerType !== "pen") return;
       this.lastCursorX = null;
       this.lastCursorInRect = false;
       window.selection.setHoveredTime(null);
@@ -128,6 +151,57 @@ export default class LineGraphRenderer implements TabRenderer {
         }
       }
     );
+
+    // Direct touch gestures (pan, pinch zoom, tap to select)
+    new TouchGestures(this.SCROLL_OVERLAY, {
+      isPinchEnabled: () => window.preferences?.androidPinchZoom !== false,
+      onPan: (dx, dy) => {
+        if (this.ROOT.hidden) return;
+        this.reportTouchScroll();
+        window.selection.applyTimelineScroll(-dx, -dy, this.SCROLL_OVERLAY.clientWidth);
+      },
+      onPinch: (scale, centerX) => this.applyTouchPinch(scale, centerX),
+      onTap: (x) => this.applyTouchTap(x)
+    });
+  }
+
+  /** Zooms the timeline around a pinch center while keeping the pointer count stable. */
+  private applyTouchPinch(scale: number, centerX: number) {
+    if (this.ROOT.hidden || window.preferences?.androidPinchZoom === false) return;
+    this.reportTouchScroll();
+    let rect = this.SCROLL_OVERLAY.getBoundingClientRect();
+    let width = this.SCROLL_OVERLAY.clientWidth;
+    if (width <= 0) return;
+    let x = Math.max(0, Math.min(width, centerX - rect.left));
+    let range = window.selection.getTimelineRange();
+    let pivot = range[0] + (x / width) * (range[1] - range[0]);
+    let previousHover = window.selection.getHoveredTime();
+    window.selection.setHoveredTime(pivot);
+    // The selection zoom base is 1.001; negative dy zooms in for a spread pinch.
+    window.selection.applyTimelineScroll(0, -Math.log(scale) / Math.log(1.001), width);
+    window.selection.setHoveredTime(previousHover);
+  }
+
+  /** Selects the hovered timeline time when the graph is tapped. */
+  private applyTouchTap(x: number) {
+    if (this.ROOT.hidden) return;
+    this.lastCursorX = x - this.ROOT.getBoundingClientRect().x;
+    this.lastCursorInRect = true;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        if (!this.ROOT.hidden && this.lastHoveredTime !== null) {
+          window.selection.setSelectedTime(this.lastHoveredTime);
+        }
+      });
+    });
+  }
+
+  /** Hides the "scroll to zoom" hint after the first touch gesture. */
+  private reportTouchScroll() {
+    if (this.touchScrollReported) return;
+    this.touchScrollReported = true;
+    if (window.preferences) window.preferences.hasScrolledLineGraph = true;
+    window.sendMainMessage("update-preferences", { hasScrolledLineGraph: true });
   }
 
   getAspectRatio(): number | null {
@@ -163,6 +237,15 @@ export default class LineGraphRenderer implements TabRenderer {
 
     // Update help overlay
     if (this.HELP_OVERLAY) {
+      if (document.documentElement.classList.contains("android-app")) {
+        let spans = this.HELP_OVERLAY.getElementsByTagName("span");
+        if (spans.length >= 2) {
+          let pinchText = t("hub.lineGraph.helpPinchToZoom");
+          let dragText = t("hub.lineGraph.helpDragToPan");
+          if (spans[0].textContent !== pinchText) spans[0].textContent = pinchText;
+          if (spans[1].textContent !== dragText) spans[1].textContent = dragText;
+        }
+      }
       const hasScrolled = window.preferences?.hasScrolledLineGraph ?? false;
       this.HELP_OVERLAY.style.display = hasScrolled ? "none" : "flex";
       if (hasScrolled) {

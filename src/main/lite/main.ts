@@ -390,7 +390,8 @@ function openSourceListHelp(config: SourceListConfig) {
 
 /** Opens a popup window for preferences. */
 function openPreferences() {
-  openPopupWindow("www/preferences.html", [400, "auto"], "pixels", (message) => {
+  const width = IS_ANDROID_APP ? Math.min(520, Math.max(340, window.innerWidth - 24)) : 400;
+  openPopupWindow("www/preferences.html", [width, "auto"], "pixels", (message) => {
     // Check if language has changed
     let newLang = getLocale(message);
     let reload = false;

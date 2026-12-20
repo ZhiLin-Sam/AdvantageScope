@@ -57,10 +57,12 @@ export default class Sidebar {
   private FIELD_DRAG_THRESHOLD_PX = 3;
   private VALUE_WIDTH_MARGIN_PX = 12;
   private IS_ANDROID_APP = navigator.userAgent.includes("AdvantageScopeAndroid");
-  private MOBILE_OVERLAY_MAX_WIDTH = 900;
 
   private getFilenames: () => string[];
   private sidebarHandleActive = false;
+  private sidebarTouchHandleActive = false;
+  private dockedWidth = this.DEFAULT_SIDEBAR_WIDTH;
+  private lastAndroidLayout: "drawer" | "docked" | null = null;
   private sidebarWidth = this.DEFAULT_SIDEBAR_WIDTH;
   private fieldCount = 0;
   private isTuningMode = false;
@@ -137,9 +139,36 @@ export default class Sidebar {
       const scrim = document.getElementsByClassName("mobile-sidebar-scrim")[0] as HTMLElement | undefined;
       toggleButton?.addEventListener("click", () => this.toggleVisible());
       scrim?.addEventListener("click", () => this.toggleVisible());
-      if (window.innerWidth <= this.MOBILE_OVERLAY_MAX_WIDTH) {
-        this.sidebarWidth = 0;
-      }
+      window.addEventListener("android-layout-change", () => this.applyAndroidLayout(false));
+      this.applyAndroidLayout(true);
+
+      // Touch resizing for the docked sidebar
+      this.SIDEBAR_HANDLE.addEventListener("touchstart", () => {
+        if (!document.documentElement.classList.contains("android-layout-docked")) return;
+        if (this.sidebarWidth <= 0) return;
+        this.sidebarTouchHandleActive = true;
+        enableIframes(false);
+      });
+      window.addEventListener(
+        "touchmove",
+        (event) => {
+          if (!this.sidebarTouchHandleActive) return;
+          let touch = event.touches[0];
+          if (touch === undefined) return;
+          event.preventDefault();
+          let width = document.documentElement.dir === "rtl" ? window.innerWidth - touch.clientX : touch.clientX;
+          width = Math.max(160, Math.min(500, width));
+          this.sidebarWidth = width;
+          this.dockedWidth = width;
+          this.updateWidth();
+        },
+        { passive: false }
+      );
+      window.addEventListener("touchend", () => {
+        if (!this.sidebarTouchHandleActive) return;
+        this.sidebarTouchHandleActive = false;
+        enableIframes(true);
+      });
     }
     this.updateWidth();
 
@@ -275,10 +304,24 @@ export default class Sidebar {
 
   /** Restores to the provided state. */
   restoreState(state: SidebarState) {
-    let widthEqual = state.width === this.sidebarWidth;
+    let targetWidth = state.width;
+    if (this.IS_ANDROID_APP) {
+      let layout: "drawer" | "docked" = document.documentElement.classList.contains("android-layout-docked")
+        ? "docked"
+        : "drawer";
+      let savedWidth = Math.min(Math.abs(state.width), 480);
+      if (savedWidth > 0) this.dockedWidth = savedWidth;
+      if (layout === "docked") {
+        targetWidth = Math.min(this.dockedWidth > 0 ? this.dockedWidth : this.DEFAULT_SIDEBAR_WIDTH, 480);
+      } else {
+        targetWidth = 0;
+      }
+      this.lastAndroidLayout = layout;
+    }
+    let widthEqual = targetWidth === this.sidebarWidth;
     let expandedSet = new Set<string>(state.expanded);
     let expandedEqual = setsEqual(expandedSet, this.expandedFields);
-    this.sidebarWidth = state.width;
+    this.sidebarWidth = targetWidth;
     this.expandedFields = expandedSet;
     if (!widthEqual) this.updateWidth();
     if (!expandedEqual) this.refresh(true);
@@ -286,12 +329,42 @@ export default class Sidebar {
 
   /** Toggles the visibility of the sidebar. */
   toggleVisible() {
+    if (this.IS_ANDROID_APP) {
+      if (this.sidebarWidth > 0) {
+        this.dockedWidth = this.sidebarWidth;
+        this.sidebarWidth = 0;
+      } else {
+        this.sidebarWidth = this.dockedWidth > 0 ? this.dockedWidth : this.DEFAULT_SIDEBAR_WIDTH;
+      }
+      this.updateWidth();
+      return;
+    }
     if (this.sidebarWidth === 0) {
       this.sidebarWidth = this.DEFAULT_SIDEBAR_WIDTH;
     } else {
       this.sidebarWidth *= -1;
     }
     this.updateWidth();
+  }
+
+  /** Applies Android drawer/docked sidebar width rules after a layout change. */
+  private applyAndroidLayout(initial: boolean) {
+    if (!this.IS_ANDROID_APP) return;
+    let layout: "drawer" | "docked" = document.documentElement.classList.contains("android-layout-docked")
+      ? "docked"
+      : "drawer";
+    if (!initial && this.lastAndroidLayout === layout) return;
+    let previous = this.lastAndroidLayout;
+    this.lastAndroidLayout = layout;
+    if (layout === "drawer") {
+      if (this.sidebarWidth > 0) this.dockedWidth = this.sidebarWidth;
+      if (initial || previous !== null) {
+        this.sidebarWidth = 0;
+      }
+    } else if (previous === "drawer" || initial) {
+      this.sidebarWidth = this.dockedWidth > 0 ? this.dockedWidth : this.DEFAULT_SIDEBAR_WIDTH;
+    }
+    if (!initial) this.updateWidth();
   }
 
   /** Updates the hovering effect on the search results. */
@@ -408,6 +481,8 @@ export default class Sidebar {
     document.documentElement.style.setProperty("--side-bar-width", appliedWidth.toString() + "px");
     document.documentElement.style.setProperty("--show-side-bar", appliedWidth === 0 ? "0" : "1");
     document.body.classList.toggle("sidebar-visible", appliedWidth > 0);
+    let toggleButton = document.getElementsByClassName("mobile-sidebar-toggle")[0] as HTMLElement | undefined;
+    toggleButton?.setAttribute("aria-expanded", appliedWidth > 0 ? "true" : "false");
   }
 
   /** Updates the title with the duration and field count. */
@@ -813,6 +888,13 @@ export default class Sidebar {
               Math.abs(event.clientX - mouseDownInfo[0]) >= this.FIELD_DRAG_THRESHOLD_PX ||
               Math.abs(event.clientY - mouseDownInfo[1]) >= this.FIELD_DRAG_THRESHOLD_PX
             ) {
+              if (
+                this.IS_ANDROID_APP &&
+                document.documentElement.classList.contains("android-layout-drawer") &&
+                this.sidebarWidth > 0
+              ) {
+                this.toggleVisible();
+              }
               dragEvent(mouseDownInfo[0], mouseDownInfo[1], mouseDownInfo[2], mouseDownInfo[3]);
               mouseDownInfo = null;
             }
@@ -847,7 +929,7 @@ export default class Sidebar {
           );
           if (
             !this.IS_ANDROID_APP ||
-            window.innerWidth > this.MOBILE_OVERLAY_MAX_WIDTH ||
+            !document.documentElement.classList.contains("android-layout-drawer") ||
             this.sidebarWidth <= 0
           ) {
             return;

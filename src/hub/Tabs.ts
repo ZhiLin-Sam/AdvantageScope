@@ -81,6 +81,8 @@ export default class Tabs {
   private activeSatellites: string[] = [];
   private activeXRUUID: string | null = null;
   private controlsHandleActive = false;
+  private controlsTouchActive = false;
+  private androidCompactHeight = false;
 
   constructor() {
     // Set up tab configs
@@ -97,6 +99,9 @@ export default class Tabs {
     this.FIXED_CONTROL_HEIGHTS.set(TabType.Mechanism, undefined);
     this.FIXED_CONTROL_HEIGHTS.set(TabType.Points, undefined);
     this.FIXED_CONTROL_HEIGHTS.set(TabType.Metadata, 0);
+
+    this.androidCompactHeight = document.documentElement.classList.contains("android-compact-height");
+    window.addEventListener("android-layout-change", () => this.handleAndroidLayoutChange());
 
     // Hover and click handling
     let mouseDownInfo: [number, number] | null = null;
@@ -225,6 +230,27 @@ export default class Tabs {
         this.tabList[this.selectedTab].controlsHeight = window.innerHeight - event.clientY;
         this.updateControlsHeight();
       }
+    });
+    this.CONTROLS_HANDLE.addEventListener("touchstart", () => {
+      this.controlsTouchActive = true;
+      document.body.style.cursor = "row-resize";
+    });
+    window.addEventListener(
+      "touchmove",
+      (event) => {
+        if (!this.controlsTouchActive) return;
+        let touch = event.touches[0];
+        if (touch === undefined) return;
+        event.preventDefault();
+        this.tabList[this.selectedTab].controlsHeight = window.innerHeight - touch.clientY;
+        this.updateControlsHeight();
+      },
+      { passive: false }
+    );
+    window.addEventListener("touchend", () => {
+      if (!this.controlsTouchActive) return;
+      this.controlsTouchActive = false;
+      document.body.style.cursor = "initial";
     });
     let lastClick = 0;
     this.CONTROLS_HANDLE.addEventListener("click", () => {
@@ -402,7 +428,7 @@ export default class Tabs {
 
   private updateControlsHeight() {
     let availableHeight = window.innerHeight - this.RENDERER_CONTENT.getBoundingClientRect().top;
-    availableHeight -= 150;
+    availableHeight -= this.androidCompactHeight ? 90 : 150;
     if (this.selectedTab < 0 || this.selectedTab >= this.tabList.length) return;
     let selectedTab = this.tabList[this.selectedTab];
 
@@ -415,11 +441,50 @@ export default class Tabs {
       if (appliedHeight > availableHeight) appliedHeight = 0;
       if (appliedHeight < 30) appliedHeight = 0;
     }
-    selectedTab.controlsHeight = appliedHeight;
+    if (document.documentElement.classList.contains("android-app")) {
+      // Keep the requested height while controls are transiently clamped or hidden
+      // because the window is too small (for example mid-rotation), so they can
+      // reappear at the intended height. Only normalize the 30-99px drag range and
+      // collapse heights below the 30px threshold.
+      if (
+        appliedHeight > 0 &&
+        fixedHeight === undefined &&
+        selectedTab.controlsHeight >= 30 &&
+        selectedTab.controlsHeight < 100
+      ) {
+        selectedTab.controlsHeight = 100;
+      } else if (appliedHeight === 0 && selectedTab.controlsHeight < 30) {
+        selectedTab.controlsHeight = 0;
+      }
+    } else {
+      selectedTab.controlsHeight = appliedHeight;
+    }
     this.CONTROLS_HANDLE.hidden = fixedHeight === 0;
     this.CONTROLS_CONTENT.hidden = appliedHeight === 0;
     document.documentElement.style.setProperty("--tab-controls-height", appliedHeight.toString() + "px");
     document.documentElement.style.setProperty("--show-tab-controls", appliedHeight === 0 ? "0" : "1");
+  }
+
+  /** Default controls height, reduced in Android compact landscape windows. */
+  private getDefaultControlsHeight() {
+    return document.documentElement.classList.contains("android-compact-height") ? 120 : this.DEFAULT_CONTROLS_HEIGHT;
+  }
+
+  /** Updates default controls heights when Android switches to/from compact landscape. */
+  private handleAndroidLayoutChange() {
+    let compact = document.documentElement.classList.contains("android-compact-height");
+    if (compact !== this.androidCompactHeight) {
+      let oldDefault = this.androidCompactHeight ? 120 : this.DEFAULT_CONTROLS_HEIGHT;
+      let newDefault = compact ? 120 : this.DEFAULT_CONTROLS_HEIGHT;
+      this.androidCompactHeight = compact;
+      this.tabList.forEach((tab) => {
+        if (this.FIXED_CONTROL_HEIGHTS.get(tab.type) !== undefined) return;
+        if (Math.abs(tab.controlsHeight) === oldDefault) {
+          tab.controlsHeight = Math.sign(tab.controlsHeight || 1) * newDefault;
+        }
+      });
+    }
+    this.updateControlsHeight();
   }
 
   /** Returns the current state. */
@@ -456,7 +521,15 @@ export default class Tabs {
 
       let tabConfig = this.FIXED_CONTROL_HEIGHTS.get(tabState.type);
       if (tabState.controlsHeight === 0 || tabConfig === undefined) {
-        this.tabList[index].controlsHeight = tabState.controlsHeight;
+        let restoredHeight = tabState.controlsHeight;
+        if (
+          tabConfig === undefined &&
+          this.androidCompactHeight &&
+          Math.abs(restoredHeight) === this.DEFAULT_CONTROLS_HEIGHT
+        ) {
+          restoredHeight = Math.sign(restoredHeight || 1) * this.getDefaultControlsHeight();
+        }
+        this.tabList[index].controlsHeight = restoredHeight;
       }
     });
     this.selectedTab = state.selected >= this.tabList.length ? this.tabList.length - 1 : state.selected;
@@ -506,7 +579,7 @@ export default class Tabs {
     let fixedHeight = this.FIXED_CONTROL_HEIGHTS.get(this.tabList[this.selectedTab].type);
     if (this.tabList[this.selectedTab].controlsHeight === 0) {
       this.tabList[this.selectedTab].controlsHeight =
-        fixedHeight === undefined ? this.DEFAULT_CONTROLS_HEIGHT : fixedHeight;
+        fixedHeight === undefined ? this.getDefaultControlsHeight() : fixedHeight;
     } else {
       this.tabList[this.selectedTab].controlsHeight *= -1;
     }
@@ -618,7 +691,7 @@ export default class Tabs {
       rendererElement: rendererElement,
       controller: controller,
       renderer: renderer,
-      controlsHeight: controlsHeightConfig === undefined ? this.DEFAULT_CONTROLS_HEIGHT : controlsHeightConfig
+      controlsHeight: controlsHeightConfig === undefined ? this.getDefaultControlsHeight() : controlsHeightConfig
     });
     this.selectedTab += 1;
     this.CONTROLS_CONTENT.appendChild(controlsElement);

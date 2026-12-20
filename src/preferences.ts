@@ -22,6 +22,11 @@ const FIELD_3D_MODE_AC_LABEL = document.getElementById("field3dModeAcLabel") as 
 const FIELD_3D_MODE_BATTERY = document.getElementById("field3dModeBattery") as HTMLInputElement;
 const FIELD_3D_ANTIALIASING = document.getElementById("field3dAntialiasing") as HTMLInputElement;
 const TBA_API_KEY = document.getElementById("tbaApiKey") as HTMLInputElement;
+const ANDROID_NAVIGATION = document.getElementById("androidNavigation") as HTMLInputElement;
+const ANDROID_UI_SCALE = document.getElementById("androidUiScale") as HTMLInputElement;
+const ANDROID_COMPACT_LANDSCAPE = document.getElementById("androidCompactLandscape") as HTMLInputElement;
+const ANDROID_PINCH_ZOOM = document.getElementById("androidPinchZoom") as HTMLInputElement;
+const ANDROID_STYLUS_HOVER = document.getElementById("androidStylusHover") as HTMLInputElement;
 const EXIT_BUTTON = document.getElementById("exit") as HTMLInputElement;
 const CONFIRM_BUTTON = document.getElementById("confirm") as HTMLInputElement;
 
@@ -71,6 +76,11 @@ window.addEventListener("message", (event) => {
       FIELD_3D_MODE_BATTERY.value = oldPrefs.field3dModeBattery;
       FIELD_3D_ANTIALIASING.value = oldPrefs.field3dAntialiasing.toString();
       TBA_API_KEY.value = oldPrefs.tbaApiKey;
+      ANDROID_NAVIGATION.value = oldPrefs.androidNavigation ?? "auto";
+      ANDROID_UI_SCALE.value = oldPrefs.androidUiScale ?? "auto";
+      ANDROID_COMPACT_LANDSCAPE.value = (oldPrefs.androidCompactLandscape ?? true).toString();
+      ANDROID_PINCH_ZOOM.value = (oldPrefs.androidPinchZoom ?? true).toString();
+      ANDROID_STYLUS_HOVER.value = (oldPrefs.androidStylusHover ?? true).toString();
 
       // Close function
       function close(useNewPrefs: boolean) {
@@ -106,6 +116,18 @@ window.addEventListener("message", (event) => {
           if (TIMESTAMPS.value === "start-zero") timestamps = "start-zero";
           if (TIMESTAMPS.value === "original") timestamps = "original";
 
+          let androidNavigation: Preferences["androidNavigation"] = oldPrefs.androidNavigation ?? "auto";
+          if (ANDROID_NAVIGATION.value === "auto") androidNavigation = "auto";
+          if (ANDROID_NAVIGATION.value === "drawer") androidNavigation = "drawer";
+          if (ANDROID_NAVIGATION.value === "docked") androidNavigation = "docked";
+
+          let androidUiScale: Preferences["androidUiScale"] = oldPrefs.androidUiScale ?? "auto";
+          if (ANDROID_UI_SCALE.value === "auto") androidUiScale = "auto";
+          if (ANDROID_UI_SCALE.value === "90") androidUiScale = "90";
+          if (ANDROID_UI_SCALE.value === "100") androidUiScale = "100";
+          if (ANDROID_UI_SCALE.value === "110") androidUiScale = "110";
+          if (ANDROID_UI_SCALE.value === "120") androidUiScale = "120";
+
           let newPrefs: Preferences = {
             language: LANGUAGE.value,
             theme: theme,
@@ -132,7 +154,12 @@ window.addEventListener("message", (event) => {
             hasScrolledLineGraph: oldPrefs.hasScrolledLineGraph,
             hasScrolledTimeline: oldPrefs.hasScrolledTimeline,
             prefersFTC: oldPrefs.prefersFTC,
-            timestamps: timestamps
+            timestamps: timestamps,
+            androidNavigation: androidNavigation,
+            androidUiScale: androidUiScale,
+            androidCompactLandscape: ANDROID_COMPACT_LANDSCAPE.value === "true",
+            androidPinchZoom: ANDROID_PINCH_ZOOM.value === "true",
+            androidStylusHover: ANDROID_STYLUS_HOVER.value === "true"
           };
           messagePort.postMessage(newPrefs);
         } else {

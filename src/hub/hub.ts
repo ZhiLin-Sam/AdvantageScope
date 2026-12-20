@@ -17,6 +17,7 @@ import Log from "../shared/log/Log";
 import { findKey, MERGE_PREFIX } from "../shared/log/LogKeyUtils";
 import { AKIT_TIMESTAMP_KEYS, getEnabledData } from "../shared/log/RobotState";
 import { calcMockProgress, clampValue, htmlEncode, scaleValue } from "../shared/util";
+import AndroidLayout from "./AndroidLayout";
 import SelectionImpl from "./SelectionImpl";
 import Sidebar from "./Sidebar";
 import SourceList from "./SourceList";
@@ -41,6 +42,7 @@ const FEEDBACK_BUTTON = document.getElementsByClassName("feedback")[0] as HTMLEl
 if (navigator.userAgent.includes("AdvantageScopeAndroid")) {
   document.documentElement.classList.add("android-app");
 }
+const androidLayout = document.documentElement.classList.contains("android-app") ? new AndroidLayout() : null;
 
 // Global variables
 declare global {
@@ -151,6 +153,7 @@ function setLoading(progress: number | null) {
   }
 }
 
+/** Uses touch wording for the line graph help overlay on Android. */
 function updateFancyWindow() {
   // Using fancy title bar?
   let releaseSplit = window.platformRelease.split(".");
@@ -464,8 +467,7 @@ function startLive(sourceType: "robot" | "sim" | "ds") {
 
   let address = "";
   if (IS_LITE) {
-    address =
-      localStorage.getItem("AdvantageScopeLite/androidRobotAddress")?.trim() || window.location.hostname;
+    address = localStorage.getItem("AdvantageScopeLite/androidRobotAddress")?.trim() || window.location.hostname;
   } else if (sourceType === "sim" || sourceType === "ds") {
     address = "127.0.0.1";
   } else {
@@ -632,6 +634,7 @@ async function handleMainMessage(message: NamedMessage) {
 
     case "set-preferences":
       window.preferences = message.data;
+      androidLayout?.setPreferences(message.data);
       break;
 
     case "set-assets":

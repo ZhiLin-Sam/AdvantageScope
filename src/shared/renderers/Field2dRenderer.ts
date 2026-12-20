@@ -6,6 +6,7 @@
 // at the root directory of this project.
 
 import ScrollSensor, { ScrollSensorMouseControl } from "../../hub/ScrollSensor";
+import TouchGestures from "../../hub/TouchGestures";
 import { Field2dCameraMode } from "../Field2dCameraMode";
 import { AnnotatedPose2d, ModuleVelocity, Pose2d, Translation2d } from "../geometry";
 import { Units } from "../units";
@@ -47,60 +48,26 @@ export default class Field2dRenderer implements TabRenderer {
     this.SCROLL_CONTAINER = root.getElementsByClassName("field-2d-scroll")[0] as HTMLElement;
     this.scrollSensor = new ScrollSensor(
       this.SCROLL_CONTAINER,
-      (dx: number, dy: number, isPan: boolean, cursorX: number, cursorY: number) => {
-        if (!this.lastCommand) return;
-        let isVertical =
-          this.lastCommand.orientation === Orientation.DEG_90 || this.lastCommand.orientation === Orientation.DEG_270;
-        let containerWidth = this.CONTAINER.clientWidth;
-        let containerHeight = this.CONTAINER.clientHeight;
-
-        let isSatellite = document.body.classList.contains("satellite");
-        let visibleYOffset = isSatellite ? 0 : -13;
-        let boundingWidth = isVertical ? containerHeight - Math.abs(visibleYOffset * 2) : containerWidth;
-        let boundingHeight = isVertical ? containerWidth : containerHeight - Math.abs(visibleYOffset * 2);
-
-        let fieldData = window.assets?.field2ds.find((field) => field.id === this.lastCommand?.field);
-        if (!fieldData) return;
-
-        let fieldWidth = fieldData.bottomRight[0] - fieldData.topLeft[0];
-        let fieldHeight = fieldData.bottomRight[1] - fieldData.topLeft[1];
-        let topMargin = fieldData.topLeft[1];
-        let bottomMargin = this.IMAGE.height - fieldData.bottomRight[1];
-        let leftMargin = fieldData.topLeft[0];
-        let rightMargin = this.IMAGE.width - fieldData.bottomRight[0];
-        let margin = Math.min(topMargin, bottomMargin, leftMargin, rightMargin);
-        let extendedFieldWidth = fieldWidth + margin * 2;
-        let extendedFieldHeight = fieldHeight + margin * 2;
-
-        let constrainHeight = boundingWidth / boundingHeight > extendedFieldWidth / extendedFieldHeight;
-        let baseImageScalar = constrainHeight
-          ? boundingHeight / extendedFieldHeight
-          : boundingWidth / extendedFieldWidth;
-
-        let canvasCenterX = cursorX - containerWidth / 2;
-        let canvasCenterY = cursorY - containerHeight / 2;
-
-        if (isPan) {
-          this.pan[0] += dx / (baseImageScalar * this.zoom);
-          this.pan[1] += dy / (baseImageScalar * this.zoom);
-        } else {
-          // Zoom
-          let zoomChange = dy * -0.005;
-          let oldZoom = this.zoom;
-          this.zoom = Math.min(10, Math.max(1, this.zoom + zoomChange));
-
-          if (this.zoom !== oldZoom) {
-            this.pan[0] += (canvasCenterX / baseImageScalar) * (1 / oldZoom - 1 / this.zoom);
-            this.pan[1] += (canvasCenterY / baseImageScalar) * (1 / oldZoom - 1 / this.zoom);
-          }
-        }
-
-        window.requestAnimationFrame(() => {
-          if (this.lastCommand) this.render(this.lastCommand);
-        });
-      },
+      (dx: number, dy: number, isPan: boolean, cursorX: number, cursorY: number) =>
+        this.applyScroll(dx, dy, isPan, cursorX, cursorY),
       ScrollSensorMouseControl.PanXY
     );
+
+    // Direct touch gestures: one-finger pan and two-finger pinch zoom.
+    new TouchGestures(this.SCROLL_CONTAINER, {
+      isPinchEnabled: () => window.preferences?.androidPinchZoom !== false,
+      onPan: (dx, dy, x, y) => {
+        let rect = this.SCROLL_CONTAINER.getBoundingClientRect();
+        this.applyScroll(-dx, -dy, true, x - rect.left, y - rect.top);
+      },
+      onPinch: (scale, centerX, centerY) => {
+        if (window.preferences?.androidPinchZoom === false) return;
+        let rect = this.SCROLL_CONTAINER.getBoundingClientRect();
+        // Convert a multiplicative pinch into the equivalent wheel delta used by the mouse path.
+        let dy = (-(scale - 1) * this.zoom) / 0.005;
+        this.applyScroll(0, dy, false, centerX - rect.left, centerY - rect.top);
+      }
+    });
 
     // Context menu for camera mode
     let startPx: [number, number] | null = null;
@@ -117,6 +84,58 @@ export default class Field2dRenderer implements TabRenderer {
         });
       }
       startPx = null;
+    });
+  }
+
+  /** Applies a pan or zoom change from the mouse wheel, trackpad, or touch gestures. */
+  private applyScroll(dx: number, dy: number, isPan: boolean, cursorX: number, cursorY: number) {
+    if (!this.lastCommand) return;
+    let isVertical =
+      this.lastCommand.orientation === Orientation.DEG_90 || this.lastCommand.orientation === Orientation.DEG_270;
+    let containerWidth = this.CONTAINER.clientWidth;
+    let containerHeight = this.CONTAINER.clientHeight;
+
+    let isSatellite = document.body.classList.contains("satellite");
+    let visibleYOffset = isSatellite ? 0 : -13;
+    let boundingWidth = isVertical ? containerHeight - Math.abs(visibleYOffset * 2) : containerWidth;
+    let boundingHeight = isVertical ? containerWidth : containerHeight - Math.abs(visibleYOffset * 2);
+
+    let fieldData = window.assets?.field2ds.find((field) => field.id === this.lastCommand?.field);
+    if (!fieldData) return;
+
+    let fieldWidth = fieldData.bottomRight[0] - fieldData.topLeft[0];
+    let fieldHeight = fieldData.bottomRight[1] - fieldData.topLeft[1];
+    let topMargin = fieldData.topLeft[1];
+    let bottomMargin = this.IMAGE.height - fieldData.bottomRight[1];
+    let leftMargin = fieldData.topLeft[0];
+    let rightMargin = this.IMAGE.width - fieldData.bottomRight[0];
+    let margin = Math.min(topMargin, bottomMargin, leftMargin, rightMargin);
+    let extendedFieldWidth = fieldWidth + margin * 2;
+    let extendedFieldHeight = fieldHeight + margin * 2;
+
+    let constrainHeight = boundingWidth / boundingHeight > extendedFieldWidth / extendedFieldHeight;
+    let baseImageScalar = constrainHeight ? boundingHeight / extendedFieldHeight : boundingWidth / extendedFieldWidth;
+
+    let canvasCenterX = cursorX - containerWidth / 2;
+    let canvasCenterY = cursorY - containerHeight / 2;
+
+    if (isPan) {
+      this.pan[0] += dx / (baseImageScalar * this.zoom);
+      this.pan[1] += dy / (baseImageScalar * this.zoom);
+    } else {
+      // Zoom
+      let zoomChange = dy * -0.005;
+      let oldZoom = this.zoom;
+      this.zoom = Math.min(10, Math.max(1, this.zoom + zoomChange));
+
+      if (this.zoom !== oldZoom) {
+        this.pan[0] += (canvasCenterX / baseImageScalar) * (1 / oldZoom - 1 / this.zoom);
+        this.pan[1] += (canvasCenterY / baseImageScalar) * (1 / oldZoom - 1 / this.zoom);
+      }
+    }
+
+    window.requestAnimationFrame(() => {
+      if (this.lastCommand) this.render(this.lastCommand);
     });
   }
 

@@ -38,6 +38,10 @@ const DRAG_ITEM = document.getElementById("dragItem") as HTMLElement;
 const UPDATE_BUTTON = document.getElementsByClassName("update")[0] as HTMLElement;
 const FEEDBACK_BUTTON = document.getElementsByClassName("feedback")[0] as HTMLElement;
 
+if (navigator.userAgent.includes("AdvantageScopeAndroid")) {
+  document.documentElement.classList.add("android-app");
+}
+
 // Global variables
 declare global {
   interface Window {

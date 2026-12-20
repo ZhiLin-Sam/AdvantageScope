@@ -56,6 +56,8 @@ export default class Sidebar {
   private INDENT_SIZE_PX = 20;
   private FIELD_DRAG_THRESHOLD_PX = 3;
   private VALUE_WIDTH_MARGIN_PX = 12;
+  private IS_ANDROID_APP = navigator.userAgent.includes("AdvantageScopeAndroid");
+  private MOBILE_OVERLAY_MAX_WIDTH = 900;
 
   private getFilenames: () => string[];
   private sidebarHandleActive = false;
@@ -129,6 +131,16 @@ export default class Sidebar {
         lastClick = now;
       }
     });
+
+    if (this.IS_ANDROID_APP) {
+      const toggleButton = document.getElementsByClassName("mobile-sidebar-toggle")[0] as HTMLElement | undefined;
+      const scrim = document.getElementsByClassName("mobile-sidebar-scrim")[0] as HTMLElement | undefined;
+      toggleButton?.addEventListener("click", () => this.toggleVisible());
+      scrim?.addEventListener("click", () => this.toggleVisible());
+      if (window.innerWidth <= this.MOBILE_OVERLAY_MAX_WIDTH) {
+        this.sidebarWidth = 0;
+      }
+    }
     this.updateWidth();
 
     // Set up shadow when scrolling
@@ -395,6 +407,7 @@ export default class Sidebar {
     let appliedWidth = Math.max(this.sidebarWidth, 0);
     document.documentElement.style.setProperty("--side-bar-width", appliedWidth.toString() + "px");
     document.documentElement.style.setProperty("--show-side-bar", appliedWidth === 0 ? "0" : "1");
+    document.body.classList.toggle("sidebar-visible", appliedWidth > 0);
   }
 
   /** Updates the title with the duration and field count. */
@@ -832,6 +845,28 @@ export default class Sidebar {
             touch.clientX - label.getBoundingClientRect().x,
             touch.clientY - label.getBoundingClientRect().y
           );
+          if (
+            !this.IS_ANDROID_APP ||
+            window.innerWidth > this.MOBILE_OVERLAY_MAX_WIDTH ||
+            this.sidebarWidth <= 0
+          ) {
+            return;
+          }
+
+          // Close the drawer once the user actually starts dragging, but not for a simple tap.
+          const startX = touch.clientX;
+          const startY = touch.clientY;
+          const onTouchMove = (moveEvent: TouchEvent) => {
+            const movedTouch = moveEvent.touches[0];
+            if (movedTouch === undefined) return;
+            if (Math.hypot(movedTouch.clientX - startX, movedTouch.clientY - startY) >= 6) {
+              if (this.sidebarWidth > 0) this.toggleVisible();
+              window.removeEventListener("touchmove", onTouchMove);
+            }
+          };
+          const cleanup = () => window.removeEventListener("touchmove", onTouchMove);
+          window.addEventListener("touchmove", onTouchMove, { passive: true });
+          window.addEventListener("touchend", cleanup, { once: true });
         });
       }
 

@@ -7,6 +7,8 @@
   at the root directory of this project.
 */
 
+@import url("android.css");
+
 :root {
   color-scheme: light;
 }

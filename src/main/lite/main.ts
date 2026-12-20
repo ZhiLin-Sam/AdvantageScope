@@ -98,6 +98,9 @@ let isReloading = false;
 let localFiles: Map<string, File> = new Map();
 const ANDROID_ROBOT_ADDRESS_KEY = "AdvantageScopeLite/androidRobotAddress";
 const IS_ANDROID_APP = navigator.userAgent.includes("AdvantageScopeAndroid");
+if (IS_ANDROID_APP) {
+  document.documentElement.classList.add("android-app");
+}
 
 // Set up locale
 function getLocale(prefs: Preferences | null = null): string {
@@ -160,8 +163,18 @@ function getTheme(prefs: Preferences | null = null): "light" | "dark" | "system"
 let currentTheme: "light" | "dark" | "system" = getTheme();
 const darkThemeMedia = window.matchMedia("(prefers-color-scheme: dark)");
 
+function isSystemDarkTheme(): boolean {
+  if (IS_ANDROID_APP) {
+    try {
+      const value = (window as any).AndroidBridge?.isSystemDark?.();
+      if (typeof value === "boolean") return value;
+    } catch (e) {}
+  }
+  return darkThemeMedia.matches;
+}
+
 function isDarkThemeEnabled(): boolean {
-  return currentTheme === "dark" || (currentTheme === "system" && darkThemeMedia.matches);
+  return currentTheme === "dark" || (currentTheme === "system" && isSystemDarkTheme());
 }
 
 function applyTheme(theme?: "light" | "dark" | "system") {
@@ -173,10 +186,12 @@ function applyTheme(theme?: "light" | "dark" | "system") {
   document.documentElement.classList.toggle("dark", isDark);
   HUB_FRAME?.contentDocument?.documentElement?.classList.toggle("dark", isDark);
   POPUP_FRAME?.contentDocument?.documentElement?.classList.toggle("dark", isDark);
+  (window as any).AndroidBridge?.setTheme?.(isDark);
 }
 
 applyTheme(currentTheme);
 darkThemeMedia.addEventListener("change", () => applyTheme());
+window.addEventListener("androidSystemThemeChange", () => applyTheme());
 
 /**
  * Open a new popup menu
@@ -232,14 +247,26 @@ function openPopupWindow(
     }
 
     const isAutoHeight = size[1] === "auto";
-    POPUP_FRAME.style.width = size[0].toString() + (type === "pixels" ? "px" : "%");
-    POPUP_FRAME.style.height = isAutoHeight ? "1px" : size[1].toString() + (type === "pixels" ? "px" : "%");
+    let popupWidth = size[0];
+    let popupHeight = size[1];
+    if (type === "pixels" && IS_ANDROID_APP) {
+      popupWidth = Math.min(popupWidth, Math.max(200, window.innerWidth - 12));
+      if (popupHeight !== "auto") {
+        popupHeight = Math.min(popupHeight, Math.max(200, window.innerHeight - 12));
+      }
+    }
+    POPUP_FRAME.style.width = popupWidth.toString() + (type === "pixels" ? "px" : "%");
+    POPUP_FRAME.style.height =
+      popupHeight === "auto" ? "1px" : popupHeight.toString() + (type === "pixels" ? "px" : "%");
     POPUP_FRAME.style.maxHeight = isAutoHeight ? "85vh" : "";
     POPUP_FRAME.onload = () => {
       if (POPUP_FRAME.contentDocument?.documentElement) {
         POPUP_FRAME.contentDocument.documentElement.lang = lang;
         POPUP_FRAME.contentDocument.documentElement.dir = isRtl ? "rtl" : "ltr";
         POPUP_FRAME.contentDocument.documentElement.classList.toggle("dark", isDarkThemeEnabled());
+        if (IS_ANDROID_APP) {
+          POPUP_FRAME.contentDocument.documentElement.classList.add("android-app");
+        }
       }
       if (isAutoHeight) {
         POPUP_FRAME.style.visibility = "hidden";
